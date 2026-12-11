@@ -1,6 +1,7 @@
 package com.example.autominer;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.CommandException;
 import net.minecraft.command.ICommandSender;
@@ -11,7 +12,7 @@ public class MinerCommand extends CommandBase {
     @Override public String getName() { return "miner"; }
 
     @Override public String getUsage(ICommandSender s) {
-        return "/miner <pos1|pos2|home> [x y z] | start | stop | status";
+        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | start | stop | status";
     }
 
     @Override public int getRequiredPermissionLevel() { return 0; }
@@ -22,7 +23,7 @@ public class MinerCommand extends CommandBase {
         if (a.length >= 4) {
             return new BlockPos(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]));
         }
-        net.minecraft.client.entity.EntityPlayerSP p = Minecraft.getMinecraft().player;
+        EntityPlayerSP p = Minecraft.getMinecraft().player;
         return new BlockPos(p.posX, p.posY - 0.5, p.posZ); // блок під ногами
     }
 
@@ -34,27 +35,51 @@ public class MinerCommand extends CommandBase {
                 case "pos1": AutoMiner.pos1 = parse(a); AutoMiner.msg("pos1 = " + AutoMiner.pos1); break;
                 case "pos2": AutoMiner.pos2 = parse(a); AutoMiner.msg("pos2 = " + AutoMiner.pos2); break;
                 case "home": {
-                    net.minecraft.client.entity.EntityPlayerSP p = Minecraft.getMinecraft().player;
+                    EntityPlayerSP p = Minecraft.getMinecraft().player;
                     AutoMiner.home = (a.length >= 4) ? parse(a) : new BlockPos(p.posX, p.posY, p.posZ);
                     AutoMiner.msg("Старт (home) = " + AutoMiner.home);
+                    break;
+                }
+                case "mode": {
+                    if (a.length < 2) { AutoMiner.msg("/miner mode move|stand"); break; }
+                    if (a[1].equalsIgnoreCase("move")) {
+                        AutoMiner.moveMode = true;
+                        AutoMiner.msg("Режим: рух по кубу (шар за шаром зверху вниз).");
+                    } else if (a[1].equalsIgnoreCase("stand")) {
+                        AutoMiner.moveMode = false;
+                        AutoMiner.msg("Режим: стоїть на місці, при зсуві повертається на home.");
+                    } else AutoMiner.msg("/miner mode move|stand");
+                    break;
+                }
+                case "speed": {
+                    if (a.length < 2) { AutoMiner.msg("/miner speed walk|sprint"); break; }
+                    if (a[1].equalsIgnoreCase("walk")) {
+                        AutoMiner.sprint = false;
+                        AutoMiner.msg("Швидкість: повільно (крок).");
+                    } else if (a[1].equalsIgnoreCase("sprint")) {
+                        AutoMiner.sprint = true;
+                        AutoMiner.msg("Швидкість: біг.");
+                    } else AutoMiner.msg("/miner speed walk|sprint");
                     break;
                 }
                 case "start": {
                     if (AutoMiner.pos1 == null || AutoMiner.pos2 == null) {
                         AutoMiner.msg("Спочатку задай /miner pos1 та /miner pos2"); break;
                     }
-                    if (AutoMiner.home == null) {
-                        net.minecraft.client.entity.EntityPlayerSP p = Minecraft.getMinecraft().player;
+                    if (!AutoMiner.moveMode && AutoMiner.home == null) {
+                        EntityPlayerSP p = Minecraft.getMinecraft().player;
                         AutoMiner.home = new BlockPos(p.posX, p.posY, p.posZ);
                     }
-                    AutoMiner.active = true;
-                    AutoMiner.msg("Запущено. Старт: " + AutoMiner.home);
+                    AutoMiner.begin();
+                    AutoMiner.msg("Запущено. Режим: " + (AutoMiner.moveMode ? "рух" : "стоїть")
+                            + ", швидкість: " + (AutoMiner.sprint ? "біг" : "крок"));
                     break;
                 }
                 case "stop": AutoMiner.stopMiner(); AutoMiner.msg("Зупинено."); break;
                 case "status":
-                    AutoMiner.msg("active=" + AutoMiner.active + " home=" + AutoMiner.home
-                            + " pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2);
+                    AutoMiner.msg("active=" + AutoMiner.active + " mode=" + (AutoMiner.moveMode ? "move" : "stand")
+                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk")
+                            + " pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2 + " home=" + AutoMiner.home);
                     break;
                 default: AutoMiner.msg(getUsage(sender));
             }
