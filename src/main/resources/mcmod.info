@@ -1,0 +1,8 @@
+[{
+  "modid": "autominer",
+  "name": "AutoMiner",
+  "description": "Бот, що копає зону та повертається на стартову позицію",
+  "version": "${version}",
+  "mcversion": "1.12.2",
+  "authorList": ["you"]
+}]
