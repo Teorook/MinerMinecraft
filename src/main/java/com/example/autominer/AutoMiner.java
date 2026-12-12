@@ -2,9 +2,13 @@ package com.example.autominer;
 
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.gui.ScaledResolution;
+import net.minecraft.client.multiplayer.PlayerControllerMP;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.init.Blocks;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.MovementInput;
 import net.minecraft.util.math.BlockPos;
@@ -14,16 +18,23 @@ import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.client.ClientCommandHandler;
 import net.minecraftforge.client.event.InputUpdateEvent;
+import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
+import net.minecraftforge.fml.relauncher.ReflectionHelper;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
-@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.4",
+@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.5",
         clientSideOnly = true, acceptedMinecraftVersions = "[1.12.2]")
 public class AutoMiner {
     public static final String MODID = "autominer";
@@ -34,6 +45,11 @@ public class AutoMiner {
     public static boolean sprint = false;    // false = крок, true = біг
     public static int height = 4;            // скільки блоків заввишки копає за прохід (1..6)
     public static boolean runWhileMining = true; // true = не зупиняється під час копання
+    public static boolean autoTool = true;   // автовибір найшвидшого інструмента з хотбару
+    public static boolean fast = false;      // прибрати паузу між блоками + кілька миттєвих блоків за тік
+    public static int multi = 3;             // скільки миттєвих блоків за тік (працює з fast)
+    public static int mined = 0;             // лічильник викопаних блоків
+    public static int activeTicks = 0;       // тіків роботи (для блоків/хв)
     public static int radius = 3;            // радіус ламання навколо бота (0..6)
     public static double reach = 5.0;        // дальність руки (3.0..5.8)
     public static int far = 20;              // якщо зміщений далі за це від місця зупинки -> іде на старт
@@ -46,6 +62,9 @@ public class AutoMiner {
     private int idleTicks = 0;
     private BlockPos current = null;
     private RayTraceResult candHit;
+    private final List<BlockPos> watch = new ArrayList<BlockPos>();
+    private Field hitDelayField;
+    private boolean delayFailed = false;
 
     private int slabTop, slabBot;   // поточна "плита": від slabBot до slabTop
     private int stuck;
@@ -82,6 +101,8 @@ public class AutoMiner {
     public static void begin() {
         pendingInit = true;
         active = true;
+        mined = 0;
+        activeTicks = 0;
     }
 
     public static void stopMiner() {
@@ -122,6 +143,8 @@ public class AutoMiner {
     public void onTick(TickEvent.ClientTickEvent ev) {
         if (ev.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
+        if (mc.world != null) countBroken(mc);
+        if (active && mc.player != null) activeTicks++;
         if (!active || mc.player == null || mc.world == null) {
             if (walking) releaseKeys();
             current = null;
@@ -278,7 +301,7 @@ public class AutoMiner {
         BlockPos around = pickTarget(mc, p, eyes);
         current = around;
         if (around != null) {
-            mineBlock(mc, p, eyes, around, candHit);
+            doMine(mc, p, eyes, around, candHit, true);
             if (runWhileMining && dist > 0.35) walkTo(mc, p, tx, tz, false, false);
             else releaseKeys();
             return;
@@ -293,7 +316,7 @@ public class AutoMiner {
                 RayTraceResult h = visible(mc, eyes, under);
                 if (h != null) {
                     releaseKeys();
-                    mineBlock(mc, p, eyes, under, h);
+                    doMine(mc, p, eyes, under, h, false);
                     return;
                 }
             }
@@ -459,10 +482,116 @@ public class AutoMiner {
             return;
         }
         idleTicks = 0;
-        mineBlock(mc, p, eyes, target, hit);
+        doMine(mc, p, eyes, target, hit, false);
     }
 
     // =====================================================================
+
+    // ---------- лічильник ----------
+
+    private void countBroken(Minecraft mc) {
+        if (watch.isEmpty()) return;
+        for (BlockPos pos : watch) {
+            if (blockState(mc, pos) != 1) mined++;
+        }
+        watch.clear();
+    }
+
+    @SubscribeEvent
+    public void onRender(RenderGameOverlayEvent.Post ev) {
+        if (ev.getType() != RenderGameOverlayEvent.ElementType.ALL) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.player == null) return;
+        if (!active && mined == 0) return;
+        ScaledResolution res = ev.getResolution();
+        FontRenderer fr = mc.fontRenderer;
+        int rate = activeTicks >= 20 ? (int) (mined * 1200L / activeTicks) : 0;
+        String l1 = "AutoMiner " + (active ? "ON" : "OFF");
+        String l2 = "Blocks: " + mined + "  (" + rate + "/min)";
+        int w = res.getScaledWidth(), h = res.getScaledHeight();
+        fr.drawStringWithShadow(l1, w - fr.getStringWidth(l1) - 4, h - 22, active ? 0x55FF55 : 0xAAAAAA);
+        fr.drawStringWithShadow(l2, w - fr.getStringWidth(l2) - 4, h - 12, 0xFFFFFF);
+    }
+
+    // ---------- швидкість ----------
+
+    private void selectBestTool(EntityPlayerSP p, IBlockState st) {
+        int best = p.inventory.currentItem;
+        float bestSpeed = p.inventory.getStackInSlot(best).getDestroySpeed(st);
+        for (int i = 0; i < 9; i++) {
+            ItemStack stack = p.inventory.getStackInSlot(i);
+            float sp = stack.getDestroySpeed(st);
+            if (sp > bestSpeed + 0.01F) { bestSpeed = sp; best = i; }
+        }
+        if (best != p.inventory.currentItem) p.inventory.currentItem = best;
+    }
+
+    /** Скидає внутрішню паузу (5 тіків) між зламаними блоками. */
+    private void freeDelay(Minecraft mc) {
+        if (delayFailed) return;
+        try {
+            if (hitDelayField == null) {
+                hitDelayField = ReflectionHelper.findField(PlayerControllerMP.class, "field_78781_i", "blockHitDelay");
+            }
+            hitDelayField.setInt(mc.playerController, 0);
+        } catch (Exception e) {
+            delayFailed = true;
+            msg("Fast: не вдалося прибрати паузу ламання (" + e.getClass().getSimpleName() + "). Працює без неї.");
+        }
+    }
+
+    private boolean instamine(Minecraft mc, EntityPlayerSP p, BlockPos pos) {
+        if (mc.playerController.isInCreativeMode()) return true;
+        IBlockState st = mc.world.getBlockState(pos);
+        return st.getPlayerRelativeBlockHardness(p, mc.world, pos) >= 1.0F;
+    }
+
+    private static class Cand {
+        final BlockPos pos;
+        final double d;
+        Cand(BlockPos pos, double d) { this.pos = pos; this.d = d; }
+    }
+
+    /** Ламає ще до max миттєвих блоків за цей самий тік. */
+    private void mineExtras(Minecraft mc, EntityPlayerSP p, Vec3d eyes, BlockPos exclude, int max) {
+        int px = (int) Math.floor(p.posX), pz = (int) Math.floor(p.posZ);
+        int x1 = Math.max(px - radius, minX()), x2 = Math.min(px + radius, maxX());
+        int z1 = Math.max(pz - radius, minZ()), z2 = Math.min(pz + radius, maxZ());
+        double reachSq = reach * reach;
+        List<Cand> list = new ArrayList<Cand>();
+        for (int x = x1; x <= x2; x++)
+            for (int z = z1; z <= z2; z++)
+                for (int y = slabBot; y <= slabTop; y++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (pos.equals(exclude) || blockState(mc, pos) != 1) continue;
+                    double d = eyes.squareDistanceTo(x + 0.5, y + 0.5, z + 0.5);
+                    if (d > reachSq || !instamine(mc, p, pos)) continue;
+                    list.add(new Cand(pos, d));
+                }
+        Collections.sort(list, new Comparator<Cand>() {
+            @Override public int compare(Cand a, Cand b) { return Double.compare(a.d, b.d); }
+        });
+        int done = 0;
+        for (Cand c : list) {
+            if (done >= max) break;
+            RayTraceResult h = visible(mc, eyes, c.pos);
+            if (h == null) continue;
+            freeDelay(mc);
+            mc.playerController.onPlayerDamageBlock(c.pos, h.sideHit);
+            watch.add(c.pos);
+            done++;
+        }
+    }
+
+    /** Один "удар" по цілі + (якщо fast) додаткові миттєві блоки в той самий тік. */
+    private void doMine(Minecraft mc, EntityPlayerSP p, Vec3d eyes, BlockPos target, RayTraceResult hit, boolean extras) {
+        if (autoTool) selectBestTool(p, mc.world.getBlockState(target));
+        boolean insta = extras && fast && multi > 1 && instamine(mc, p, target);
+        if (fast) freeDelay(mc);
+        mineBlock(mc, p, eyes, target, hit);
+        watch.add(target);
+        if (insta) mineExtras(mc, p, eyes, target, multi - 1);
+    }
 
     private void mineBlock(Minecraft mc, EntityPlayerSP p, Vec3d eyes, BlockPos target, RayTraceResult hit) {
         double dx = hit.hitVec.x - eyes.x, dy = hit.hitVec.y - eyes.y, dz = hit.hitVec.z - eyes.z;
