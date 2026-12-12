@@ -47,7 +47,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.7",
+@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.8",
         clientSideOnly = true, acceptedMinecraftVersions = "[1.12.2]")
 public class AutoMiner {
     public static final String MODID = "autominer";
@@ -79,7 +79,7 @@ public class AutoMiner {
     public static Pattern customRegex = null;
     public static final List<String> recent = new ArrayList<String>();
     private static final String NUM = "(\\d{1,3}(?:[ ,.]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)";
-    private static final String SUF = "(?:\\s?([kKкК]|[mM])(?![\\p{L}]))?";
+    private static final String SUF = "(?:\\s?([kKкК]|[mM]|[bB])(?![\\p{L}]))?";
     private static final Pattern M1 = Pattern.compile("(?iu)[$€£₴]\\s*" + NUM + SUF);
     private static final Pattern M2 = Pattern.compile("(?iu)" + NUM + SUF
             + "\\s*(?:[$€£₴]|грн|гривн|монет|коін|коин|койн|руб|долар|money|coins?|bucks)");
@@ -88,7 +88,6 @@ public class AutoMiner {
     public static final String[] presets = new String[10];
     public static int radius = 3;            // радіус ламання навколо бота (0..6)
     public static double reach = 5.0;        // дальність руки (3.0..5.8)
-    public static int far = 20;              // якщо зміщений далі за це від місця зупинки -> іде на старт
     public static BlockPos home, pos1, pos2;
     public static Vec3d startPos;            // де була введена команда start
 
@@ -103,8 +102,8 @@ public class AutoMiner {
     private boolean delayFailed = false;
 
     // стан продажу
-    private static final int SALE_NONE = 0, SALE_USE = 1, SALE_WAITMENU = 2, SALE_CLICK = 3, SALE_WAIT2 = 4;
-    private int saleState = SALE_NONE, saleTimer, saleTries, saleCooldown, saleCheck, saleFails;
+    private static final int SALE_NONE = 0, SALE_PREP = 1, SALE_USE = 2, SALE_WAITMENU = 3, SALE_CLICK = 4, SALE_WAIT2 = 5;
+    private int saleState = SALE_NONE, saleTimer, saleTries, saleUses, saleCooldown, saleCheck, saleFails;
     private double saleX, saleY, saleZ;
     private long lastSaleMs = 0;
 
@@ -127,8 +126,9 @@ public class AutoMiner {
     private World lastWorld;
     private double lastX, lastY, lastZ;
     private boolean returning;
-    private double resX, resY, resZ;   // де бот зупинився
-    private double retX, retZ;         // куди зараз повертається
+    private double retX, retZ;         // куди зараз повертається (стартова точка)
+    private boolean waiting;           // куб порожній - чекаємо появи блоків
+    private int waitTicks, waitBase;
 
     @Mod.EventHandler
     public void init(FMLInitializationEvent e) {
@@ -140,6 +140,12 @@ public class AutoMiner {
     public static void msg(String s) {
         EntityPlayerSP p = Minecraft.getMinecraft().player;
         if (p != null) p.sendMessage(new TextComponentString("[AutoMiner] " + s));
+    }
+
+    /** Повідомлення без префікса (для довідки), підтримує кольори через \u00a7. */
+    public static void raw(String s) {
+        EntityPlayerSP p = Minecraft.getMinecraft().player;
+        if (p != null) p.sendMessage(new TextComponentString(s));
     }
 
     public static void begin() {
@@ -218,19 +224,13 @@ public class AutoMiner {
     // =====================================================================
 
     private void initMove(EntityPlayerSP p) {
-        int feet = (int) Math.floor(p.posY);
-        if (feet >= maxY()) {
-            slabTop = maxY();                       // бот над кубом або на його верхівці
-            slabBot = Math.max(minY(), slabTop - height + 1);
-        } else {
-            slabBot = Math.max(minY(), feet);       // бот уже всередині куба
-            slabTop = Math.min(maxY(), slabBot + height - 1);
-        }
+        chooseStartSlab(p);
         tcell = null;
         stuck = 0;
         bestDist = Double.MAX_VALUE;
         bad.clear();
         returning = false;
+        waiting = false;
         lastPlayer = null;
         startBands(p);
         startPos = new Vec3d(p.posX, p.posY, p.posZ);
@@ -238,12 +238,41 @@ public class AutoMiner {
                 + (int) Math.floor(p.posX) + " " + (int) Math.floor(p.posY) + " " + (int) Math.floor(p.posZ));
     }
 
+    /** Починаємо з верхньої плити; якщо бот уже глибоко в кубі - з його рівня. */
+    private void chooseStartSlab(EntityPlayerSP p) {
+        int topBot = Math.max(minY(), maxY() - height + 1);
+        int feet = (int) Math.floor(p.posY);
+        if (feet >= topBot - 1) {
+            slabTop = maxY();
+            slabBot = topBot;
+        } else {
+            rebaseToBot(p);
+        }
+    }
+
+    /** Плита від рівня ніг бота вгору. */
+    private void rebaseToBot(EntityPlayerSP p) {
+        int feet = Math.max(minY(), Math.min(maxY(), (int) Math.floor(p.posY)));
+        slabBot = feet;
+        slabTop = Math.min(maxY(), feet + height - 1);
+    }
+
+    /** Усе спочатку: нова верхня плита, нові смуги, очищені пропуски. */
+    private void restartSlabs(EntityPlayerSP p) {
+        chooseStartSlab(p);
+        tcell = null;
+        stuck = 0;
+        bestDist = Double.MAX_VALUE;
+        bad.clear();
+        startBands(p);
+    }
+
     private void startBands(EntityPlayerSP p) {
         band = 0;
         bandFromMaxZ = Math.abs(p.posZ - maxZ()) < Math.abs(p.posZ - minZ());
     }
 
-    /** Помічає телепорт/зміщення (стрибок >3 блоків за тік, нова гра/світ) і обирає, куди повертатись. */
+    /** Помічає телепорт/зміщення (стрибок >3 блоків за тік, нова гра/світ) -> все спочатку. */
     private void trackDisplacement(Minecraft mc, EntityPlayerSP p) {
         boolean changed = false;
         if (lastPlayer != null && saleState == SALE_NONE) {
@@ -253,32 +282,40 @@ public class AutoMiner {
                 changed = (jx * jx + jz * jz) > 9.0;
             }
         }
-        if (changed) beginReturn(p, lastX, lastY, lastZ);
         lastPlayer = p;
         lastWorld = mc.world;
         lastX = p.posX; lastY = p.posY; lastZ = p.posZ;
+        if (changed) beginRestart(p, "Мене зсунуло.");
     }
 
-    private void beginReturn(EntityPlayerSP p, double fx, double fy, double fz) {
-        if (!returning) { resX = fx; resY = fy; resZ = fz; }
+    /** Іде на стартову точку, після чого починає все спочатку. */
+    private void beginRestart(EntityPlayerSP p, String reason) {
+        waiting = false;
         returning = true;
         stuck = 0;
-        double dx = resX - p.posX, dz = resZ - p.posZ;
-        double d = Math.sqrt(dx * dx + dz * dz);
-        if (d <= far) {
-            retX = resX; retZ = resZ;
-            msg("Мене зсунуло. Повертаюсь туди, де зупинився.");
-        } else if (startPos != null) {
-            double sx = startPos.x - p.posX, sz = startPos.z - p.posZ;
-            if (Math.sqrt(sx * sx + sz * sz) > 300) {
-                msg("Занадто далеко навіть до стартової точки. Зупинено.");
-                active = false;
-                returning = false;
-            } else {
-                retX = startPos.x; retZ = startPos.z;
-                msg("Занадто далеко від місця зупинки. Іду на стартову точку.");
-            }
+        bestDist = Double.MAX_VALUE;
+        releaseKeys();
+        if (startPos == null) startPos = new Vec3d(p.posX, p.posY, p.posZ);
+        retX = startPos.x;
+        retZ = startPos.z;
+        double sx = retX - p.posX, sz = retZ - p.posZ;
+        if (Math.sqrt(sx * sx + sz * sz) > 500) {
+            msg(reason + " Стартова точка занадто далеко (понад 500 блоків). Зупинено.");
+            active = false;
+            returning = false;
+            return;
         }
+        msg(reason + " Іду на стартову точку й починаю спочатку.");
+    }
+
+    /** Кількість блоків у кубі, які можна копати. */
+    private int countWork(Minecraft mc) {
+        int n = 0;
+        for (int x = minX(); x <= maxX(); x++)
+            for (int z = minZ(); z <= maxZ(); z++)
+                for (int y = minY(); y <= maxY(); y++)
+                    if (blockState(mc, new BlockPos(x, y, z)) == 1) n++;
+        return n;
     }
 
     /** Задає напрямок руху. face=true: бот ще й дивиться туди; false: погляд лишається на блоці. */
@@ -302,29 +339,55 @@ public class AutoMiner {
         if (saleState != SALE_NONE) { tickSale(mc, p); return; }
         if (!returning && (sellNow || sellTriggered(p))) { sellNow = false; startSale(p); return; }
 
-        // 1) повернення після зміщення
+        // 1) повернення на старт після зміщення, потім усе спочатку
         if (returning) {
             double dx = retX - p.posX, dz = retZ - p.posZ;
-            if (dx * dx + dz * dz < 0.5) {
+            double dist = Math.sqrt(dx * dx + dz * dz);
+            if (dist < 0.8) {
                 returning = false;
                 releaseKeys();
-                stuck = 0;
-                msg("Я на місці, продовжую копати.");
+                restartSlabs(p);
+                msg("Я на старті. Починаю копати спочатку.");
             } else {
                 walkTo(mc, p, retX, retZ, true, true);
-                if (++stuck > 600) {
-                    msg("Не можу дійти до точки повернення. Зупинено.");
-                    active = false;
+                if (dist < bestDist - 0.3) {
+                    bestDist = dist;
+                    stuck = 0;
+                } else if (++stuck > 80) {
+                    returning = false;
                     releaseKeys();
+                    restartSlabs(p);
+                    msg("Не можу дійти до старту. Починаю спочатку з поточного місця.");
                 }
             }
             return;
         }
 
-        if (p.posY < slabBot - 1.5) {
-            msg("Бот опинився нижче за поточну плиту. Зупинено.");
-            active = false;
+        // 1b) куб порожній - чекаємо, поки з'являться нові блоки (без обмеження часу)
+        if (waiting) {
             releaseKeys();
+            waitTicks++;
+            if (waitTicks % 1200 == 0) msg("Чекаю на нові блоки вже " + (waitTicks / 1200) + " хв...");
+            if (waitTicks % 60 == 0) {
+                int c = countWork(mc);
+                if (c < waitBase) waitBase = c;
+                if (c > waitBase) beginRestart(p, "З'явились нові блоки (" + c + ").");
+            }
+            return;
+        }
+
+        if (p.posY < minY() - 1.5) {
+            beginRestart(p, "Бот випав нижче куба.");
+            return;
+        }
+        if (p.posY < slabBot - 1.5) {
+            msg("Бот на нижчій плиті, продовжую звідси.");
+            rebaseToBot(p);
+            tcell = null;
+            stuck = 0;
+            bestDist = Double.MAX_VALUE;
+            bad.clear();
+            startBands(p);
             return;
         }
 
@@ -336,9 +399,11 @@ public class AutoMiner {
             if (tcell == null) {
                 if (!bad.isEmpty()) msg("Плита Y=" + slabBot + ".." + slabTop + ": пропущено клітинок: " + bad.size());
                 if (slabBot <= minY()) {
-                    msg("Готово! Куб викопано.");
-                    active = false;
+                    waitBase = countWork(mc);
+                    waitTicks = 0;
+                    waiting = true;
                     releaseKeys();
+                    msg("Куб викопано. Чекаю на появу нових блоків (5 хв і більше)...");
                     return;
                 }
                 slabTop = slabBot - 1;
@@ -558,6 +623,46 @@ public class AutoMiner {
         watch.clear();
     }
 
+    /** 100000 -> 100K, 2000000 -> 2M, 40000000000 -> 40B. */
+    public static String abbr(double v) {
+        double a = Math.abs(v);
+        double d = v;
+        String suf = "";
+        if (a >= 1e12) { d = v / 1e12; suf = "T"; }
+        else if (a >= 1e9) { d = v / 1e9; suf = "B"; }
+        else if (a >= 1e6) { d = v / 1e6; suf = "M"; }
+        else if (a >= 1e3) { d = v / 1e3; suf = "K"; }
+        String t = String.format(java.util.Locale.US, "%.1f", d);
+        if (t.endsWith(".0")) t = t.substring(0, t.length() - 2);
+        return t + suf;
+    }
+
+    public static String uptime() {
+        long sec = activeTicks / 20;
+        return String.format(java.util.Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60);
+    }
+
+    public static String blocksLine() {
+        double perMin = activeTicks >= 100 ? mined * 1200.0 / activeTicks : 0;
+        return "Blocks " + abbr(mined) + " | " + abbr(perMin) + "/min | " + abbr(perMin * 60) + "/h";
+    }
+
+    public static String moneyLine() {
+        double perMin = activeTicks >= 200 ? money * 1200.0 / activeTicks : 0;
+        return "Money " + abbr(money) + " | " + abbr(perMin) + "/min | " + abbr(perMin * 60) + "/h";
+    }
+
+    private String statusLabel() {
+        if (!active) return "OFF";
+        if (saleState != SALE_NONE) return "SELL";
+        if (returning) return "RETURN";
+        if (waiting) {
+            int sec = waitTicks / 20;
+            return "WAIT " + (sec / 60) + ":" + String.format(java.util.Locale.US, "%02d", sec % 60);
+        }
+        return "ON";
+    }
+
     @SubscribeEvent
     public void onRender(RenderGameOverlayEvent.Post ev) {
         if (ev.getType() != RenderGameOverlayEvent.ElementType.ALL) return;
@@ -566,19 +671,18 @@ public class AutoMiner {
         if (!active && mined == 0 && money == 0) return;
         ScaledResolution res = ev.getResolution();
         FontRenderer fr = mc.fontRenderer;
-        double minutes = activeTicks / 1200.0;
-        int blocksMin = activeTicks >= 20 ? (int) (mined / minutes) : 0;
-        double pMin = activeTicks >= 200 ? money / minutes : 0;
-        double pHour = pMin * 60.0;
 
         List<String> lines = new ArrayList<String>();
         List<Integer> colors = new ArrayList<Integer>();
-        lines.add("AutoMiner " + (active ? "ON" : "OFF")); colors.add(active ? 0x55FF55 : 0xAAAAAA);
-        lines.add("Blocks: " + mined + "  (" + blocksMin + "/min)"); colors.add(0xFFFFFF);
+        String st = statusLabel();
+        lines.add("AutoMiner " + st);
+        colors.add(!active ? 0xAAAAAA : st.equals("ON") ? 0x55FF55 : st.startsWith("WAIT") ? 0xFFFF55 : 0x55FFFF);
+        lines.add(blocksLine()); colors.add(0xFFFFFF);
         if (autoSell || money > 0 || sales > 0) {
-            lines.add("Money: " + fmt(money)); colors.add(0xFFFF55);
-            lines.add(fmt(pMin) + "/min   " + fmt(pHour) + "/h   sales: " + sales); colors.add(0xFFDD55);
+            lines.add(moneyLine()); colors.add(0xFFDD55);
         }
+        lines.add("Sales " + sales + " | Time " + uptime()); colors.add(0xBBBBBB);
+
         int w = res.getScaledWidth(), h = res.getScaledHeight();
         int y = h - 12;
         for (int i = lines.size() - 1; i >= 0; i--) {
@@ -629,6 +733,7 @@ public class AutoMiner {
         if (suf != null) {
             if (suf.equalsIgnoreCase("k") || suf.equalsIgnoreCase("к")) v *= 1000.0;
             else if (suf.equalsIgnoreCase("m")) v *= 1000000.0;
+            else if (suf.equalsIgnoreCase("b")) v *= 1000000000.0;
         }
         return v;
     }
@@ -670,7 +775,10 @@ public class AutoMiner {
     private void startSale(EntityPlayerSP p) {
         saleX = p.posX; saleY = p.posY; saleZ = p.posZ;
         releaseKeys();
-        saleState = SALE_USE;
+        Minecraft.getMinecraft().playerController.resetBlockRemoving();   // скасувати поточне ламання
+        saleState = SALE_PREP;
+        saleTimer = 6;                                                    // даємо боту зупинитись
+        saleUses = 0;
         saleTries = 0;
         lastSaleMs = System.currentTimeMillis();
         msg("Інвентар заповнений, продаю...");
@@ -693,7 +801,7 @@ public class AutoMiner {
         saleCheck = 60;
         releaseKeys();
         double dx = p.posX - saleX, dz = p.posZ - saleZ;
-        if (moveMode && dx * dx + dz * dz > 2.25) beginReturn(p, saleX, saleY, saleZ);
+        if (moveMode && dx * dx + dz * dz > 2.25) beginRestart(p, "Після продажу мене перенесло.");
         msg("Продаж #" + sales + " виконано.");
     }
 
@@ -727,32 +835,52 @@ public class AutoMiner {
         return mc.currentScreen instanceof GuiContainer && p.openContainer != null && p.openContainer != p.inventoryContainer;
     }
 
+    private boolean checkSellItem(EntityPlayerSP p) {
+        ItemStack st = p.inventory.getStackInSlot(sellSlot - 1);
+        if (st.isEmpty()) {
+            abortSale("У слоті " + sellSlot + " порожньо, продаж скасовано.");
+            return false;
+        }
+        if (!"any".equalsIgnoreCase(sellItem)) {
+            ResourceLocation rl = st.getItem().getRegistryName();
+            if (rl == null || !rl.toString().equals(sellItem)) {
+                abortSale("У слоті " + sellSlot + " має бути " + sellItem + ", а там " + rl + ". Продаж скасовано.");
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void tickSale(Minecraft mc, EntityPlayerSP p) {
         switch (saleState) {
-            case SALE_USE: {
+            case SALE_PREP:                       // обираємо слот і чекаємо, поки сервер це "побачить"
                 p.inventory.currentItem = sellSlot - 1;
-                ItemStack st = p.inventory.getStackInSlot(sellSlot - 1);
-                if (st.isEmpty()) { abortSale("У слоті " + sellSlot + " порожньо, продаж скасовано."); return; }
-                if (!"any".equalsIgnoreCase(sellItem)) {
-                    ResourceLocation rl = st.getItem().getRegistryName();
-                    if (rl == null || !rl.toString().equals(sellItem)) {
-                        abortSale("У слоті " + sellSlot + " має бути " + sellItem + ", а там " + rl + ". Продаж скасовано.");
-                        return;
-                    }
-                }
+                if (!checkSellItem(p)) return;
+                if (--saleTimer <= 0) saleState = SALE_USE;
+                break;
+            case SALE_USE:
+                p.inventory.currentItem = sellSlot - 1;
+                if (!checkSellItem(p)) return;
+                saleUses++;
+                if (saleUses > 1) msg("ПКМ по предмету, спроба " + saleUses + "/3...");
                 mc.playerController.processRightClick(p, mc.world, EnumHand.MAIN_HAND);
                 p.swingArm(EnumHand.MAIN_HAND);
                 saleTries = 0;
                 saleState = SALE_WAITMENU;
                 break;
-            }
             case SALE_WAITMENU:
                 if (menuOpen(mc, p)) {
-                    saleTimer = sellDelay;     // даємо серверу наповнити меню
+                    saleTimer = sellDelay;        // даємо серверу наповнити меню
                     saleTries = 0;
                     saleState = SALE_CLICK;
-                } else if (++saleTries > 100) {
-                    abortSale("Меню не відкрилось після ПКМ по предмету. Продаж скасовано.");
+                } else if (++saleTries > 40) {
+                    if (saleUses < 3) {
+                        msg("Меню не відкрилось, пробую ще раз...");
+                        saleState = SALE_PREP;
+                        saleTimer = 5;
+                    } else {
+                        abortSale("Меню не відкрилось після 3 спроб. Продаж скасовано.");
+                    }
                 }
                 break;
             case SALE_CLICK: {
