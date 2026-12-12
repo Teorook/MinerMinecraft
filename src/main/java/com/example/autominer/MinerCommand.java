@@ -12,7 +12,7 @@ public class MinerCommand extends CommandBase {
     @Override public String getName() { return "miner"; }
 
     @Override public String getUsage(ICommandSender s) {
-        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | radius 0-4 | start | stop | status";
+        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | radius 0-6 | reach 3-5.8 | far <n> | start | stop | status";
     }
 
     @Override public int getRequiredPermissionLevel() { return 0; }
@@ -63,11 +63,27 @@ public class MinerCommand extends CommandBase {
                     break;
                 }
                 case "radius": {
-                    if (a.length < 2) { AutoMiner.msg("/miner radius 0-4 (зараз " + AutoMiner.radius + ")"); break; }
+                    if (a.length < 2) { AutoMiner.msg("/miner radius 0-6 (зараз " + AutoMiner.radius + ")"); break; }
                     int r = Integer.parseInt(a[1]);
-                    if (r < 0 || r > 4) { AutoMiner.msg("Радіус має бути від 0 до 4 (далі не дістає рука)."); break; }
+                    if (r < 0 || r > 6) { AutoMiner.msg("Радіус має бути від 0 до 6."); break; }
                     AutoMiner.radius = r;
                     AutoMiner.msg("Радіус ламання: " + r + (r == 0 ? " (лише клітинка попереду)" : ""));
+                    break;
+                }
+                case "reach": {
+                    if (a.length < 2) { AutoMiner.msg("/miner reach 3-5.8 (зараз " + AutoMiner.reach + ")"); break; }
+                    double d = Double.parseDouble(a[1].replace(',', '.'));
+                    if (d < 3.0 || d > 5.8) { AutoMiner.msg("Дальність від 3 до 5.8 (сервер зазвичай не дозволяє більше 6)."); break; }
+                    AutoMiner.reach = d;
+                    AutoMiner.msg("Дальність руки: " + d);
+                    break;
+                }
+                case "far": {
+                    if (a.length < 2) { AutoMiner.msg("/miner far <блоків> (зараз " + AutoMiner.far + ")"); break; }
+                    int n = Integer.parseInt(a[1]);
+                    if (n < 3 || n > 500) { AutoMiner.msg("Значення від 3 до 500."); break; }
+                    AutoMiner.far = n;
+                    AutoMiner.msg("Якщо зсунуло далі ніж " + n + " блоків - піде на стартову точку, інакше на місце зупинки.");
                     break;
                 }
                 case "start": {
@@ -86,7 +102,7 @@ public class MinerCommand extends CommandBase {
                 case "stop": AutoMiner.stopMiner(); AutoMiner.msg("Зупинено."); break;
                 case "status":
                     AutoMiner.msg("active=" + AutoMiner.active + " mode=" + (AutoMiner.moveMode ? "move" : "stand")
-                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " radius=" + AutoMiner.radius
+                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " radius=" + AutoMiner.radius + " reach=" + AutoMiner.reach + " far=" + AutoMiner.far
                             + " pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2 + " home=" + AutoMiner.home);
                     break;
                 default: AutoMiner.msg(getUsage(sender));
