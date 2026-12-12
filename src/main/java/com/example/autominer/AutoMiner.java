@@ -6,12 +6,14 @@ import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.EnumHand;
+import net.minecraft.util.MovementInput;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.client.ClientCommandHandler;
+import net.minecraftforge.client.event.InputUpdateEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
@@ -21,7 +23,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
 import java.util.HashSet;
 import java.util.Set;
 
-@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.3",
+@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.4",
         clientSideOnly = true, acceptedMinecraftVersions = "[1.12.2]")
 public class AutoMiner {
     public static final String MODID = "autominer";
@@ -30,6 +32,8 @@ public class AutoMiner {
     public static volatile boolean active = false;
     public static boolean moveMode = true;   // true = ходить по кубу, false = стоїть на місці
     public static boolean sprint = false;    // false = крок, true = біг
+    public static int height = 4;            // скільки блоків заввишки копає за прохід (1..6)
+    public static boolean runWhileMining = true; // true = не зупиняється під час копання
     public static int radius = 3;            // радіус ламання навколо бота (0..6)
     public static double reach = 5.0;        // дальність руки (3.0..5.8)
     public static int far = 20;              // якщо зміщений далі за це від місця зупинки -> іде на старт
@@ -43,9 +47,17 @@ public class AutoMiner {
     private BlockPos current = null;
     private RayTraceResult candHit;
 
-    private int layer;
+    private int slabTop, slabBot;   // поточна "плита": від slabBot до slabTop
     private int stuck;
+    private double bestDist = Double.MAX_VALUE;
     private int[] tcell;
+    private int band;
+    private boolean bandFromMaxZ;
+
+    // рух через InputUpdateEvent (можна бігти в одну сторону, дивлячись на блок)
+    private boolean moving = false;
+    private boolean moveJump = false;
+    private float moveYaw = 0;
     private final Set<Long> bad = new HashSet<Long>();
 
     // відстеження зміщення / телепорту
@@ -90,6 +102,20 @@ public class AutoMiner {
         KeyBinding.setKeyBindState(mc.gameSettings.keyBindJump.getKeyCode(), false);
         KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(), false);
         walking = false;
+        moving = false;
+        moveJump = false;
+    }
+
+    @SubscribeEvent
+    public void onInput(InputUpdateEvent ev) {
+        if (!active || !moving) return;
+        EntityPlayerSP p = Minecraft.getMinecraft().player;
+        if (p == null) return;
+        MovementInput mi = ev.getMovementInput();
+        double delta = Math.toRadians(moveYaw - p.rotationYaw);
+        mi.moveForward = (float) Math.cos(delta);
+        mi.moveStrafe = (float) -Math.sin(delta);
+        if (moveJump) mi.jump = true;
     }
 
     @SubscribeEvent
@@ -115,16 +141,29 @@ public class AutoMiner {
     // =====================================================================
 
     private void initMove(EntityPlayerSP p) {
-        layer = (int) Math.floor(p.posY);
-        layer = Math.max(minY(), Math.min(maxY(), layer));
+        int feet = (int) Math.floor(p.posY);
+        if (feet >= maxY()) {
+            slabTop = maxY();                       // бот над кубом або на його верхівці
+            slabBot = Math.max(minY(), slabTop - height + 1);
+        } else {
+            slabBot = Math.max(minY(), feet);       // бот уже всередині куба
+            slabTop = Math.min(maxY(), slabBot + height - 1);
+        }
         tcell = null;
         stuck = 0;
+        bestDist = Double.MAX_VALUE;
         bad.clear();
         returning = false;
         lastPlayer = null;
+        startBands(p);
         startPos = new Vec3d(p.posX, p.posY, p.posZ);
-        msg("Старт. Шар Y=" + layer + " (вниз до Y=" + minY() + "). Стартова точка: "
+        msg("Старт. Плита Y=" + slabBot + ".." + slabTop + " (вниз до Y=" + minY() + "). Стартова точка: "
                 + (int) Math.floor(p.posX) + " " + (int) Math.floor(p.posY) + " " + (int) Math.floor(p.posZ));
+    }
+
+    private void startBands(EntityPlayerSP p) {
+        band = 0;
+        bandFromMaxZ = Math.abs(p.posZ - maxZ()) < Math.abs(p.posZ - minZ());
     }
 
     /** Помічає телепорт/зміщення (стрибок >3 блоків за тік, нова гра/світ) і обирає, куди повертатись. */
@@ -163,13 +202,17 @@ public class AutoMiner {
         lastX = p.posX; lastY = p.posY; lastZ = p.posZ;
     }
 
-    private void walkTo(Minecraft mc, EntityPlayerSP p, double tx, double tz) {
+    /** Задає напрямок руху. face=true: бот ще й дивиться туди; false: погляд лишається на блоці. */
+    private void walkTo(Minecraft mc, EntityPlayerSP p, double tx, double tz, boolean face, boolean jump) {
         double dx = tx - p.posX, dz = tz - p.posZ;
-        p.rotationYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        p.rotationPitch = 0;
-        KeyBinding.setKeyBindState(mc.gameSettings.keyBindForward.getKeyCode(), true);
+        moveYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        if (face) {
+            p.rotationYaw = moveYaw;
+            p.rotationPitch = 0;
+        }
+        moving = true;
+        moveJump = jump && p.collidedHorizontally && p.onGround;
         KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(), sprint);
-        KeyBinding.setKeyBindState(mc.gameSettings.keyBindJump.getKeyCode(), p.collidedHorizontally && p.onGround);
         walking = true;
     }
 
@@ -186,7 +229,7 @@ public class AutoMiner {
                 stuck = 0;
                 msg("Я на місці, продовжую копати.");
             } else {
-                walkTo(mc, p, retX, retZ);
+                walkTo(mc, p, retX, retZ, true, true);
                 if (++stuck > 600) {
                     msg("Не можу дійти до точки повернення. Зупинено.");
                     active = false;
@@ -196,29 +239,55 @@ public class AutoMiner {
             return;
         }
 
-        if (p.posY < layer - 1.5) {
-            msg("Бот опинився нижче за поточний шар. Зупинено.");
+        if (p.posY < slabBot - 1.5) {
+            msg("Бот опинився нижче за поточну плиту. Зупинено.");
             active = false;
             releaseKeys();
             return;
         }
 
+        // 2) цільова клітинка: найближча в поточній смузі, де ще є блоки
+        if (tcell == null || !cellHasWork(mc, tcell[0], tcell[1])) {
+            tcell = findCell(mc, p);
+            stuck = 0;
+            bestDist = Double.MAX_VALUE;
+            if (tcell == null) {
+                if (!bad.isEmpty()) msg("Плита Y=" + slabBot + ".." + slabTop + ": пропущено клітинок: " + bad.size());
+                if (slabBot <= minY()) {
+                    msg("Готово! Куб викопано.");
+                    active = false;
+                    releaseKeys();
+                    return;
+                }
+                slabTop = slabBot - 1;
+                slabBot = Math.max(minY(), slabTop - height + 1);
+                bad.clear();
+                startBands(p);
+                msg("Плита Y=" + slabBot + ".." + slabTop);
+                releaseKeys();
+                return;
+            }
+        }
+        double tx = tcell[0] + 0.5, tz = tcell[1] + 0.5;
+        double ddx = tx - p.posX, ddz = tz - p.posZ;
+        double dist = Math.sqrt(ddx * ddx + ddz * ddz);
+
         Vec3d eyes = p.getPositionEyes(1.0F);
 
-        // 2) ламаємо все навколо себе в радіусі
+        // 3) ламаємо все навколо себе в радіусі (і, за бажанням, рухаємось одночасно)
         BlockPos around = pickTarget(mc, p, eyes);
         current = around;
         if (around != null) {
-            releaseKeys();
-            stuck = 0;
             mineBlock(mc, p, eyes, around, candHit);
+            if (runWhileMining && dist > 0.35) walkTo(mc, p, tx, tz, false, false);
+            else releaseKeys();
             return;
         }
 
-        // 3) якщо бот високо над шаром (вхід зверху) - копаємо вниз під собою
+        // 4) якщо бот високо над плитою (вхід зверху) - копаємо вниз під собою
         int bx = (int) Math.floor(p.posX), bz = (int) Math.floor(p.posZ);
         boolean insideXZ = bx >= minX() && bx <= maxX() && bz >= minZ() && bz <= maxZ();
-        if (p.posY > layer + 1.6 && p.onGround && insideXZ) {
+        if (p.posY > slabBot + 1.6 && p.onGround && insideXZ) {
             BlockPos under = new BlockPos(p.posX, p.posY - 0.5, p.posZ);
             if (under.getY() <= maxY() && blockState(mc, under) == 1) {
                 RayTraceResult h = visible(mc, eyes, under);
@@ -230,28 +299,12 @@ public class AutoMiner {
             }
         }
 
-        // 4) обираємо найближчу клітинку шару, де ще є блоки, і йдемо до неї
-        if (tcell == null || !cellHasWork(mc, tcell[0], tcell[1])) {
-            tcell = findCell(mc, p);
+        // 5) йдемо до клітинки; "застряг" = немає наближення до цілі
+        walkTo(mc, p, tx, tz, true, true);
+        if (dist < bestDist - 0.3) {
+            bestDist = dist;
             stuck = 0;
-            if (tcell == null) {
-                if (!bad.isEmpty()) msg("Шар Y=" + layer + ": пропущено клітинок: " + bad.size());
-                if (layer <= minY()) {
-                    msg("Готово! Куб викопано.");
-                    active = false;
-                    releaseKeys();
-                    return;
-                }
-                layer--;
-                bad.clear();
-                msg("Шар Y=" + layer);
-                releaseKeys();
-                return;
-            }
-        }
-
-        walkTo(mc, p, tcell[0] + 0.5, tcell[1] + 0.5);
-        if (++stuck > 150) {
+        } else if (++stuck > 100) {
             bad.add(key(tcell[0], tcell[1]));
             tcell = null;
             stuck = 0;
@@ -263,16 +316,18 @@ public class AutoMiner {
     }
 
     private boolean cellHasWork(Minecraft mc, int x, int z) {
-        if (blockState(mc, new BlockPos(x, layer, z)) == 1) return true;
-        return layer + 1 <= maxY() && blockState(mc, new BlockPos(x, layer + 1, z)) == 1;
+        for (int y = slabBot; y <= slabTop; y++) {
+            if (blockState(mc, new BlockPos(x, y, z)) == 1) return true;
+        }
+        return false;
     }
 
-    /** Найближча (по горизонталі) клітинка шару, в якій ще лишились блоки. */
-    private int[] findCell(Minecraft mc, EntityPlayerSP p) {
+    /** Найближча клітинка в межах смуги zlo..zhi, де ще лишились блоки. */
+    private int[] scan(Minecraft mc, EntityPlayerSP p, int zlo, int zhi) {
         double best = Double.MAX_VALUE;
         int[] res = null;
         for (int x = minX(); x <= maxX(); x++) {
-            for (int z = minZ(); z <= maxZ(); z++) {
+            for (int z = zlo; z <= zhi; z++) {
                 if (bad.contains(key(x, z))) continue;
                 double dx = x + 0.5 - p.posX, dz = z + 0.5 - p.posZ;
                 double d = dx * dx + dz * dz;
@@ -283,10 +338,31 @@ public class AutoMiner {
         return res;
     }
 
-    /** Найближчий видимий блок поточного шару в квадраті radius навколо бота (в межах куба). */
+    /** Іде смугами шириною 2*radius+1: спершу дочищає поточну смугу, потім наступну; в кінці підчистка решти. */
+    private int[] findCell(Minecraft mc, EntityPlayerSP p) {
+        int w = 2 * radius + 1;
+        int total = maxZ() - minZ() + 1;
+        int bandCount = (total + w - 1) / w;
+        while (band < bandCount) {
+            int zlo, zhi;
+            if (bandFromMaxZ) {
+                zhi = maxZ() - band * w;
+                zlo = Math.max(minZ(), zhi - w + 1);
+            } else {
+                zlo = minZ() + band * w;
+                zhi = Math.min(maxZ(), zlo + w - 1);
+            }
+            int[] c = scan(mc, p, zlo, zhi);
+            if (c != null) return c;
+            band++;
+        }
+        return scan(mc, p, minZ(), maxZ());
+    }
+
+    /** Найближчий видимий блок поточної плити в квадраті radius навколо бота (в межах куба). */
     private BlockPos pickTarget(Minecraft mc, EntityPlayerSP p, Vec3d eyes) {
         candHit = null;
-        if (current != null && (current.getY() == layer || current.getY() == layer + 1)
+        if (current != null && current.getY() >= slabBot && current.getY() <= slabTop
                 && blockState(mc, current) == 1) {
             RayTraceResult h = visible(mc, eyes, current);
             if (h != null) { candHit = h; return current; }
@@ -294,13 +370,12 @@ public class AutoMiner {
         int px = (int) Math.floor(p.posX), pz = (int) Math.floor(p.posZ);
         int x1 = Math.max(px - radius, minX()), x2 = Math.min(px + radius, maxX());
         int z1 = Math.max(pz - radius, minZ()), z2 = Math.min(pz + radius, maxZ());
-        int yTop = Math.min(layer + 1, maxY());
         double reachSq = reach * reach;
         BlockPos bestPos = null;
         double best = Double.MAX_VALUE;
         for (int x = x1; x <= x2; x++)
             for (int z = z1; z <= z2; z++)
-                for (int y = layer; y <= yTop; y++) {
+                for (int y = slabBot; y <= slabTop; y++) {
                     BlockPos pos = new BlockPos(x, y, z);
                     if (blockState(mc, pos) != 1) continue;
                     double d = eyes.squareDistanceTo(x + 0.5, y + 0.5, z + 0.5);
@@ -337,7 +412,7 @@ public class AutoMiner {
                 return;
             }
             if (distSq > (walking ? 0.04 : 0.64)) {
-                walkTo(mc, p, home.getX() + 0.5, home.getZ() + 0.5);
+                walkTo(mc, p, home.getX() + 0.5, home.getZ() + 0.5, true, true);
                 return;
             } else if (walking) {
                 releaseKeys();
