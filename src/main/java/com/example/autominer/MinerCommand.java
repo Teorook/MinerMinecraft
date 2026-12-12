@@ -12,7 +12,7 @@ public class MinerCommand extends CommandBase {
     @Override public String getName() { return "miner"; }
 
     @Override public String getUsage(ICommandSender s) {
-        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | start | stop | status";
+        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | radius 0-4 | start | stop | status";
     }
 
     @Override public int getRequiredPermissionLevel() { return 0; }
@@ -62,6 +62,14 @@ public class MinerCommand extends CommandBase {
                     } else AutoMiner.msg("/miner speed walk|sprint");
                     break;
                 }
+                case "radius": {
+                    if (a.length < 2) { AutoMiner.msg("/miner radius 0-4 (зараз " + AutoMiner.radius + ")"); break; }
+                    int r = Integer.parseInt(a[1]);
+                    if (r < 0 || r > 4) { AutoMiner.msg("Радіус має бути від 0 до 4 (далі не дістає рука)."); break; }
+                    AutoMiner.radius = r;
+                    AutoMiner.msg("Радіус ламання: " + r + (r == 0 ? " (лише клітинка попереду)" : ""));
+                    break;
+                }
                 case "start": {
                     if (AutoMiner.pos1 == null || AutoMiner.pos2 == null) {
                         AutoMiner.msg("Спочатку задай /miner pos1 та /miner pos2"); break;
@@ -78,7 +86,7 @@ public class MinerCommand extends CommandBase {
                 case "stop": AutoMiner.stopMiner(); AutoMiner.msg("Зупинено."); break;
                 case "status":
                     AutoMiner.msg("active=" + AutoMiner.active + " mode=" + (AutoMiner.moveMode ? "move" : "stand")
-                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk")
+                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " radius=" + AutoMiner.radius
                             + " pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2 + " home=" + AutoMiner.home);
                     break;
                 default: AutoMiner.msg(getUsage(sender));
