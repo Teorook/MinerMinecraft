@@ -31,18 +31,80 @@ public class MinerCommand extends CommandBase {
         return null;
     }
 
-    private static void help() {
-        AutoMiner.msg("--- Зона/керування ---");
-        AutoMiner.msg("pos1|pos2 [x y z], home [x y z], start [заготовка 1-10], stop, status, reset");
-        AutoMiner.msg("--- Режим/копання ---");
-        AutoMiner.msg("mode move|stand, speed walk|sprint, run on|off, height 1-6, radius 0-6, reach 3-5.8, far 3-500");
-        AutoMiner.msg("--- Швидкість ---");
-        AutoMiner.msg("tool on|off, fast on|off, multi 1-10");
-        AutoMiner.msg("--- Продаж і бали ---");
-        AutoMiner.msg("sell on|off, sellnow, sellslot 1-9, sellitem <id|any>, menuitem <id>, menuslot <n|auto>, sellfree 0-35, selldelay 5-200");
-        AutoMiner.msg("moneyregex <regex|default>, moneywin <сек>, lastmsg");
-        AutoMiner.msg("--- Заготовки (10 шт.) ---");
-        AutoMiner.msg("preset list | save <n> | set <n> x1 y1 z1 x2 y2 z2 | load <n> | del <n>");
+    private static String c(String cmd, String desc) {
+        return "\u00a7e/miner " + cmd + " \u00a77\u2014 " + desc;
+    }
+
+    private static void help(String topic) {
+        String t = topic == null ? "" : topic.toLowerCase();
+        boolean all = t.equals("all");
+        if (t.isEmpty()) {
+            AutoMiner.raw("\u00a76\u00a7l=== AutoMiner: довідка ===");
+            AutoMiner.raw("\u00a7fШвидкий старт:");
+            AutoMiner.raw(c("pos1", "стань на перший кут куба і введи (або вкажи x y z)"));
+            AutoMiner.raw(c("pos2", "те саме для протилежного кута; різниця висот = скільки шарів копати"));
+            AutoMiner.raw(c("start", "запустити бота (стій там, де він має починати). Можна з заготовкою: /miner start 3"));
+            AutoMiner.raw(c("stop", "зупинити;  \u00a7e/miner status\u00a77 - налаштування;  \u00a7e/miner stats\u00a77 - статистика"));
+            AutoMiner.raw("\u00a7fБот сам:\u00a77 копає плитами зверху вниз; коли інвентар повний - продає;");
+            AutoMiner.raw("\u00a77якщо його зсунули/телепортували - іде на старт і починає спочатку;");
+            AutoMiner.raw("\u00a77коли блоків немає - чекає, поки з'являться, і копає заново.");
+            AutoMiner.raw("\u00a7fРозділи: \u00a7e/miner help zone\u00a77 (куб, заготовки), \u00a7e dig\u00a77 (режими, радіус), \u00a7e fast\u00a77 (швидкість),");
+            AutoMiner.raw("\u00a7e sell\u00a77 (продаж), \u00a7e money\u00a77 (гроші, статистика), \u00a7e all\u00a77 (усе разом)");
+            return;
+        }
+        boolean any = false;
+        if (all || t.equals("zone")) {
+            any = true;
+            AutoMiner.raw("\u00a76--- Куб і заготовки ---");
+            AutoMiner.raw(c("pos1 [x y z]", "перший кут куба; без чисел - блок під ногами"));
+            AutoMiner.raw(c("pos2 [x y z]", "протилежний кут куба"));
+            AutoMiner.raw(c("start [1-10]", "запустити; з номером - спершу завантажити заготовку"));
+            AutoMiner.raw(c("stop", "зупинити бота"));
+            AutoMiner.raw(c("preset save <1-10>", "зберегти поточні pos1/pos2 у заготовку"));
+            AutoMiner.raw(c("preset set <1-10> x1 y1 z1 x2 y2 z2", "задати заготовку числами"));
+            AutoMiner.raw(c("preset load <1-10>", "завантажити заготовку в pos1/pos2"));
+            AutoMiner.raw(c("preset list", "показати всі 10 заготовок;  \u00a7epreset del <n>\u00a77 - видалити"));
+            AutoMiner.raw(c("home [x y z]", "точка повернення (лише для режиму stand)"));
+        }
+        if (all || t.equals("dig")) {
+            any = true;
+            AutoMiner.raw("\u00a76--- Режими і копання ---");
+            AutoMiner.raw(c("mode move|stand", "move = ходить по кубу (за замовч.), stand = стоїть на місці"));
+            AutoMiner.raw(c("speed walk|sprint", "крок або біг (walk)"));
+            AutoMiner.raw(c("run on|off", "рухатись під час копання (on) чи зупинятись на кожному блоці"));
+            AutoMiner.raw(c("height 1-6", "скільки блоків заввишки копати за прохід (4)"));
+            AutoMiner.raw(c("radius 0-6", "радіус ламання навколо бота (3)"));
+            AutoMiner.raw(c("reach 3-5.8", "дальність руки (5.0); великі значення можуть не сподобатись античіту"));
+        }
+        if (all || t.equals("fast")) {
+            any = true;
+            AutoMiner.raw("\u00a76--- Швидкість копання ---");
+            AutoMiner.raw(c("tool on|off", "сам вибирає найшвидший інструмент з хотбару (on)"));
+            AutoMiner.raw(c("fast on|off", "без паузи між блоками + кілька миттєвих за тік (off, ризик для античіта)"));
+            AutoMiner.raw(c("multi 1-10", "скільки миттєвих блоків за тік у режимі fast (3)"));
+        }
+        if (all || t.equals("sell")) {
+            any = true;
+            AutoMiner.raw("\u00a76--- Автопродаж (ПКМ по зірці, клік у меню) ---");
+            AutoMiner.raw(c("sell on|off", "продавати, коли інвентар повний (on)"));
+            AutoMiner.raw(c("sellnow", "продати просто зараз (для перевірки)"));
+            AutoMiner.raw(c("sellslot 1-9", "слот хотбару зі зіркою (1)"));
+            AutoMiner.raw(c("sellitem <id|any>", "який предмет натискати (minecraft:nether_star)"));
+            AutoMiner.raw(c("menuitem <id>", "що натиснути в меню (minecraft:gold_block)"));
+            AutoMiner.raw(c("menuslot <n|auto>", "або номер слота в меню (з 0), auto = шукати menuitem"));
+            AutoMiner.raw(c("sellfree 0-35", "продавати, коли вільних слотів не більше N (0)"));
+            AutoMiner.raw(c("selldelay 5-200", "пауза в тіках після відкриття меню/кліку (20)"));
+        }
+        if (all || t.equals("money")) {
+            any = true;
+            AutoMiner.raw("\u00a76--- Гроші і статистика ---");
+            AutoMiner.raw(c("stats", "блоки і гроші: всього, за хвилину, за годину (100K, 2M, 40B...)"));
+            AutoMiner.raw(c("reset", "обнулити лічильники"));
+            AutoMiner.raw(c("moneyregex <regex|default>", "свій шаблон суми в чаті; перша група () = сума"));
+            AutoMiner.raw(c("moneywin <сек>", "скільки секунд після продажу читати чат (15; 0 = завжди)"));
+            AutoMiner.raw(c("lastmsg", "останні повідомлення чату, які бот бачив під час продажу"));
+        }
+        if (!any) AutoMiner.raw("\u00a7cНевідомий розділ. Спробуй: \u00a7e/miner help zone|dig|fast|sell|money|all");
     }
 
     private void preset(String[] a) {
@@ -89,10 +151,10 @@ public class MinerCommand extends CommandBase {
 
     @Override
     public void execute(MinecraftServer server, ICommandSender sender, String[] a) throws CommandException {
-        if (a.length == 0) { help(); return; }
+        if (a.length == 0) { help(""); return; }
         try {
             switch (a[0].toLowerCase()) {
-                case "help": help(); break;
+                case "help": help(a.length > 1 ? a[1] : ""); break;
                 case "pos1": AutoMiner.pos1 = parse(a); AutoMiner.msg("pos1 = " + AutoMiner.pos1); break;
                 case "pos2": AutoMiner.pos2 = parse(a); AutoMiner.msg("pos2 = " + AutoMiner.pos2); break;
                 case "home": {
@@ -153,14 +215,6 @@ public class MinerCommand extends CommandBase {
                     if (d < 3.0 || d > 5.8) { AutoMiner.msg("Дальність від 3 до 5.8 (сервер зазвичай не дозволяє більше 6)."); break; }
                     AutoMiner.reach = d;
                     AutoMiner.msg("Дальність руки: " + d);
-                    break;
-                }
-                case "far": {
-                    if (a.length < 2) { AutoMiner.msg("/miner far <блоків> (зараз " + AutoMiner.far + ")"); break; }
-                    int n = Integer.parseInt(a[1]);
-                    if (n < 3 || n > 500) { AutoMiner.msg("Значення від 3 до 500."); break; }
-                    AutoMiner.far = n;
-                    AutoMiner.msg("Якщо зсунуло далі ніж " + n + " блоків - піде на стартову точку, інакше на місце зупинки.");
                     break;
                 }
                 case "fast": {
@@ -277,6 +331,13 @@ public class MinerCommand extends CommandBase {
                     }
                     break;
                 }
+                case "stats": {
+                    AutoMiner.raw("\u00a76--- Статистика (час роботи " + AutoMiner.uptime() + ") ---");
+                    AutoMiner.raw("\u00a7f" + AutoMiner.blocksLine() + "  \u00a77(точно: " + AutoMiner.mined + ")");
+                    AutoMiner.raw("\u00a7e" + AutoMiner.moneyLine() + "  \u00a77(точно: " + Math.round(AutoMiner.money) + ")");
+                    AutoMiner.raw("\u00a7fПродажів: " + AutoMiner.sales);
+                    break;
+                }
                 case "reset":
                     AutoMiner.mined = 0; AutoMiner.activeTicks = 0; AutoMiner.money = 0; AutoMiner.sales = 0;
                     AutoMiner.msg("Лічильники обнулено.");
@@ -304,7 +365,7 @@ public class MinerCommand extends CommandBase {
                     AutoMiner.msg("active=" + AutoMiner.active + " mode=" + (AutoMiner.moveMode ? "move" : "stand")
                             + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " height=" + AutoMiner.height
                             + " run=" + AutoMiner.runWhileMining + " radius=" + AutoMiner.radius
-                            + " reach=" + AutoMiner.reach + " far=" + AutoMiner.far);
+                            + " reach=" + AutoMiner.reach);
                     AutoMiner.msg("fast=" + AutoMiner.fast + " multi=" + AutoMiner.multi + " tool=" + AutoMiner.autoTool
                             + " mined=" + AutoMiner.mined);
                     AutoMiner.msg("sell=" + AutoMiner.autoSell + " slot=" + AutoMiner.sellSlot + " item=" + AutoMiner.sellItem
@@ -312,7 +373,7 @@ public class MinerCommand extends CommandBase {
                             + " free<=" + AutoMiner.sellFree + " sales=" + AutoMiner.sales + " money=" + AutoMiner.money);
                     AutoMiner.msg("pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2 + " home=" + AutoMiner.home);
                     break;
-                default: help();
+                default: help("");
             }
         } catch (NumberFormatException e) {
             AutoMiner.msg("Тут мають бути числа.");
