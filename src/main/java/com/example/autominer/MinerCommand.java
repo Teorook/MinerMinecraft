@@ -12,7 +12,7 @@ public class MinerCommand extends CommandBase {
     @Override public String getName() { return "miner"; }
 
     @Override public String getUsage(ICommandSender s) {
-        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | radius 0-6 | reach 3-5.8 | far <n> | start | stop | status";
+        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | height 1-6 | run on|off | radius 0-6 | reach 3-5.8 | far <n> | start | stop | status";
     }
 
     @Override public int getRequiredPermissionLevel() { return 0; }
@@ -70,6 +70,25 @@ public class MinerCommand extends CommandBase {
                     AutoMiner.msg("Радіус ламання: " + r + (r == 0 ? " (лише клітинка попереду)" : ""));
                     break;
                 }
+                case "height": {
+                    if (a.length < 2) { AutoMiner.msg("/miner height 1-6 (зараз " + AutoMiner.height + ")"); break; }
+                    int h = Integer.parseInt(a[1]);
+                    if (h < 1 || h > 6) { AutoMiner.msg("Висота від 1 до 6 блоків."); break; }
+                    AutoMiner.height = h;
+                    AutoMiner.msg("Висота копання: " + h + " блок(и) за прохід. Діє з наступної плити/старту.");
+                    break;
+                }
+                case "run": {
+                    if (a.length < 2) { AutoMiner.msg("/miner run on|off (зараз " + (AutoMiner.runWhileMining ? "on" : "off") + ")"); break; }
+                    if (a[1].equalsIgnoreCase("on")) {
+                        AutoMiner.runWhileMining = true;
+                        AutoMiner.msg("Бот рухається під час копання.");
+                    } else if (a[1].equalsIgnoreCase("off")) {
+                        AutoMiner.runWhileMining = false;
+                        AutoMiner.msg("Бот зупиняється, поки ламає блоки.");
+                    } else AutoMiner.msg("/miner run on|off");
+                    break;
+                }
                 case "reach": {
                     if (a.length < 2) { AutoMiner.msg("/miner reach 3-5.8 (зараз " + AutoMiner.reach + ")"); break; }
                     double d = Double.parseDouble(a[1].replace(',', '.'));
@@ -102,7 +121,7 @@ public class MinerCommand extends CommandBase {
                 case "stop": AutoMiner.stopMiner(); AutoMiner.msg("Зупинено."); break;
                 case "status":
                     AutoMiner.msg("active=" + AutoMiner.active + " mode=" + (AutoMiner.moveMode ? "move" : "stand")
-                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " radius=" + AutoMiner.radius + " reach=" + AutoMiner.reach + " far=" + AutoMiner.far
+                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " height=" + AutoMiner.height + " run=" + AutoMiner.runWhileMining + " radius=" + AutoMiner.radius + " reach=" + AutoMiner.reach + " far=" + AutoMiner.far
                             + " pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2 + " home=" + AutoMiner.home);
                     break;
                 default: AutoMiner.msg(getUsage(sender));
