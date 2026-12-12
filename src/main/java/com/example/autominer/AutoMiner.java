@@ -21,7 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.1",
+@Mod(modid = AutoMiner.MODID, name = "AutoMiner", version = "1.2",
         clientSideOnly = true, acceptedMinecraftVersions = "[1.12.2]")
 public class AutoMiner {
     public static final String MODID = "autominer";
@@ -31,6 +31,7 @@ public class AutoMiner {
     public static volatile boolean active = false;
     public static boolean moveMode = true;   // true = ходить по кубу, false = стоїть на місці
     public static boolean sprint = false;    // false = крок, true = біг
+    public static int radius = 1;            // радіус ламання навколо бота (0 = лише клітинка попереду)
     public static BlockPos home, pos1, pos2;
 
     // ---- внутрішній стан ----
@@ -43,6 +44,7 @@ public class AutoMiner {
     private int wpIdx;
     private int stuck;
     private List<int[]> wps;
+    private RayTraceResult candHit;
 
     @Mod.EventHandler
     public void init(FMLInitializationEvent e) {
@@ -168,6 +170,16 @@ public class AutoMiner {
         }
 
         Vec3d eyes = p.getPositionEyes(1.0F);
+
+        // ламаємо все навколо себе в заданому радіусі (поточний шар)
+        BlockPos around = pickTarget(mc, p, eyes);
+        current = around;
+        if (around != null) {
+            releaseKeys();
+            mineBlock(mc, p, eyes, around, candHit);
+            return;
+        }
+
         BlockPos toMine = sf == 1 ? feet : (sh == 1 ? head : null);
 
         if (toMine != null) {
@@ -203,6 +215,33 @@ public class AutoMiner {
             wpIdx++;
             stuck = 0;
         }
+    }
+
+    /** Обирає найближчий видимий блок поточного шару в квадраті radius навколо бота (в межах куба). */
+    private BlockPos pickTarget(Minecraft mc, EntityPlayerSP p, Vec3d eyes) {
+        candHit = null;
+        if (current != null && (current.getY() == layer || current.getY() == layer + 1)
+                && blockState(mc, current) == 1) {
+            RayTraceResult h = visible(mc, eyes, current);
+            if (h != null) { candHit = h; return current; }
+        }
+        int px = (int) Math.floor(p.posX), pz = (int) Math.floor(p.posZ);
+        int x1 = Math.max(px - radius, minX()), x2 = Math.min(px + radius, maxX());
+        int z1 = Math.max(pz - radius, minZ()), z2 = Math.min(pz + radius, maxZ());
+        int yTop = Math.min(layer + 1, maxY());
+        BlockPos bestPos = null;
+        double best = Double.MAX_VALUE;
+        for (int x = x1; x <= x2; x++)
+            for (int z = z1; z <= z2; z++)
+                for (int y = layer; y <= yTop; y++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (blockState(mc, pos) != 1) continue;
+                    double d = eyes.squareDistanceTo(x + 0.5, y + 0.5, z + 0.5);
+                    if (d > REACH_SQ || d >= best) continue;
+                    RayTraceResult rt = visible(mc, eyes, pos);
+                    if (rt != null) { best = d; bestPos = pos; candHit = rt; }
+                }
+        return bestPos;
     }
 
     /** 0 = вільно, 1 = можна копати, 2 = незламний. */
@@ -254,7 +293,7 @@ public class AutoMiner {
         if (target == null) {
             double best = Double.MAX_VALUE;
             BlockPos pp = new BlockPos(p.posX, p.posY, p.posZ);
-            int r = 5;
+            int r = Math.max(radius, 1);
             int x1 = Math.max(pp.getX() - r, minX());
             int x2 = Math.min(pp.getX() + r, maxX());
             int y1 = Math.max(pp.getY() - r, minY());
