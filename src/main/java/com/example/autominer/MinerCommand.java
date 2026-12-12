@@ -12,7 +12,7 @@ public class MinerCommand extends CommandBase {
     @Override public String getName() { return "miner"; }
 
     @Override public String getUsage(ICommandSender s) {
-        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | height 1-6 | run on|off | radius 0-6 | reach 3-5.8 | far <n> | start | stop | status";
+        return "/miner pos1|pos2 [x y z] | home [x y z] | mode move|stand | speed walk|sprint | height 1-6 | fast on|off | multi 1-10 | tool on|off | reset | run on|off | radius 0-6 | reach 3-5.8 | far <n> | start | stop | status";
     }
 
     @Override public int getRequiredPermissionLevel() { return 0; }
@@ -89,6 +89,37 @@ public class MinerCommand extends CommandBase {
                     } else AutoMiner.msg("/miner run on|off");
                     break;
                 }
+                case "fast": {
+                    if (a.length < 2) { AutoMiner.msg("/miner fast on|off (зараз " + (AutoMiner.fast ? "on" : "off") + ")"); break; }
+                    if (a[1].equalsIgnoreCase("on")) {
+                        AutoMiner.fast = true;
+                        AutoMiner.msg("Fast: без паузи між блоками + до " + AutoMiner.multi + " миттєвих блоків за тік. Увага: античіт може це помітити.");
+                    } else if (a[1].equalsIgnoreCase("off")) {
+                        AutoMiner.fast = false;
+                        AutoMiner.msg("Fast вимкнено.");
+                    } else AutoMiner.msg("/miner fast on|off");
+                    break;
+                }
+                case "multi": {
+                    if (a.length < 2) { AutoMiner.msg("/miner multi 1-10 (зараз " + AutoMiner.multi + ")"); break; }
+                    int m = Integer.parseInt(a[1]);
+                    if (m < 1 || m > 10) { AutoMiner.msg("Значення від 1 до 10."); break; }
+                    AutoMiner.multi = m;
+                    AutoMiner.msg("Миттєвих блоків за тік: " + m + " (діє лише з /miner fast on).");
+                    break;
+                }
+                case "tool": {
+                    if (a.length < 2) { AutoMiner.msg("/miner tool on|off (зараз " + (AutoMiner.autoTool ? "on" : "off") + ")"); break; }
+                    if (a[1].equalsIgnoreCase("on")) {
+                        AutoMiner.autoTool = true;
+                        AutoMiner.msg("Автовибір найшвидшого інструмента з хотбару: увімкнено.");
+                    } else if (a[1].equalsIgnoreCase("off")) {
+                        AutoMiner.autoTool = false;
+                        AutoMiner.msg("Автовибір інструмента вимкнено.");
+                    } else AutoMiner.msg("/miner tool on|off");
+                    break;
+                }
+                case "reset": AutoMiner.mined = 0; AutoMiner.activeTicks = 0; AutoMiner.msg("Лічильник обнулено."); break;
                 case "reach": {
                     if (a.length < 2) { AutoMiner.msg("/miner reach 3-5.8 (зараз " + AutoMiner.reach + ")"); break; }
                     double d = Double.parseDouble(a[1].replace(',', '.'));
@@ -121,7 +152,7 @@ public class MinerCommand extends CommandBase {
                 case "stop": AutoMiner.stopMiner(); AutoMiner.msg("Зупинено."); break;
                 case "status":
                     AutoMiner.msg("active=" + AutoMiner.active + " mode=" + (AutoMiner.moveMode ? "move" : "stand")
-                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " height=" + AutoMiner.height + " run=" + AutoMiner.runWhileMining + " radius=" + AutoMiner.radius + " reach=" + AutoMiner.reach + " far=" + AutoMiner.far
+                            + " speed=" + (AutoMiner.sprint ? "sprint" : "walk") + " height=" + AutoMiner.height + " run=" + AutoMiner.runWhileMining + " fast=" + AutoMiner.fast + " multi=" + AutoMiner.multi + " tool=" + AutoMiner.autoTool + " mined=" + AutoMiner.mined + " radius=" + AutoMiner.radius + " reach=" + AutoMiner.reach + " far=" + AutoMiner.far
                             + " pos1=" + AutoMiner.pos1 + " pos2=" + AutoMiner.pos2 + " home=" + AutoMiner.home);
                     break;
                 default: AutoMiner.msg(getUsage(sender));
